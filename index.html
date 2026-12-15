@@ -135,6 +135,10 @@ button:disabled { opacity: .5; cursor: default; }
 }
 .ph figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ph .zoom { padding: 0 6px; font-size: 13px; line-height: 1.5; flex: none; }
+.ph .noimg {
+  height: 170px; width: 128px; border-radius: 5px; background: var(--line); color: var(--text2);
+  display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px;
+}
 .count { font-size: 17px; margin: 0 0 12px; }
 .count b { font-size: 22px; color: var(--good); }
 footer { text-align: center; margin-top: 24px; }
@@ -159,7 +163,7 @@ footer { text-align: center; margin-top: 24px; }
 .vstrip img.keep { opacity: 1; }
 .vstrip img.now { border-color: #fff; }
 @media (max-width: 600px) {
-  .ph img { height: 120px; }
+  .ph img, .ph .noimg { height: 120px; }
   .vnav { display: none; }
 }
 </style>
@@ -182,14 +186,13 @@ footer { text-align: center; margin-top: 24px; }
 
   <section class="step off" id="step2">
     <h2><span class="num">2</span>のこす写真をえらぶ</h2>
-    <p class="hint">似ている写真を組にして並べました。いちばんくっきり写っている 1 枚に <b>✓ のこす</b> がついています。写真を押すと ✓ がつく／はずれます。🔍 で大きく見られます。</p>
+    <p class="hint">似ている写真は組にして、いちばんくっきり写っている 1 枚に <b>✓ のこす</b> をつけました。そのほかの写真も、下にぜんぶ並べてあります。写真を押すと ✓ がつく／はずれます。🔍 で大きく見られます。</p>
     <div class="level">
       <span>組の作り方：</span>
       <span class="seg" id="levels"><button type="button" data-k="0">きびしめ</button><button type="button" data-k="1">ふつう</button><button type="button" data-k="2">ゆるめ</button></span>
       <span class="small">ちがう写真まで組になるときは「きびしめ」、同じ写真が別の組に分かれるときは「ゆるめ」</span>
     </div>
     <div id="groups"></div>
-    <p class="small" id="singles"></p>
   </section>
 
   <section class="step off" id="step3">
@@ -200,7 +203,7 @@ footer { text-align: center; margin-top: 24px; }
     <p class="msg" id="msg3"></p>
   </section>
 
-  <footer class="small">写真厳選ツール v1.1.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
+  <footer class="small">写真厳選ツール v1.2.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
 </main>
 
 <div id="viewer" hidden>
@@ -227,6 +230,7 @@ const NEAR_M = 20, NEAR_MAX_M = 60, OTHER_DEG = 45, SAME_DEG = 20, SAME_BONUS = 
 let photos = [];   // { file, path, date, lat, lon, err, dir, aspect, sharp, thumb, f, bad, keep, mine, g }
 let pairs = [];    // { i, j, s }：似ている度合いが LEVELS の最小より上の 2 枚
 let groups = [];   // 写真の番号の配列
+let others = [];   // どの組にも入らなかった写真の番号
 let level = 1;
 let srcDir = null; // えらんだフォルダ（保存の画面をそこから開く）
 let busy = false;
@@ -308,7 +312,7 @@ async function start(items, folderName) {
   items = items.filter(it => IMG_EXT.test(it.path) && !it.path.split('/').some(s => s.startsWith('.')));
   for (const p of photos) if (p.thumb) URL.revokeObjectURL(p.thumb);
   photos = []; pairs = []; groups = [];
-  $('groups').innerHTML = ''; $('singles').textContent = ''; $('msg3').textContent = '';
+  $('groups').innerHTML = ''; $('msg3').textContent = '';
   $('step2').classList.add('off'); $('step3').classList.add('off');
   if (!items.length) { msg('msg1', '写真（JPEG・PNG など）が見つかりませんでした。', 'bad'); return; }
   busy = true; $('pick').disabled = true;
@@ -332,7 +336,7 @@ async function start(items, folderName) {
     const bad = photos.filter(p => p.bad).length, geo = photos.filter(p => !p.bad && p.lat != null).length;
     msg('msg1', `${folderName ? `「${folderName}」の ` : ''}写真 ${photos.length} 枚を読みこみました。`
       + (geo ? `${geo === photos.length - bad ? 'どれも' : `${geo} 枚は`}撮った場所・向きもくらべました。` : '')
-      + (bad ? `（${bad} 枚は読めない形式なので、調べずにそのままのこします）` : ''), 'good');
+      + (bad ? `（${bad} 枚は読めない形式なので、中を見ずに「そのほかの写真」に並べました）` : ''), 'good');
     $('step2').classList.remove('off'); $('step3').classList.remove('off');
   } catch (e) {
     console.error(e);
@@ -566,7 +570,8 @@ function regroup() {
       p.keep = p.mine ?? p.best;
     }
   });
-  for (const p of photos) if (p.g < 0) p.keep = true;
+  others = photos.map((_, i) => i).filter(i => photos[i].g < 0);
+  for (const i of others) photos[i].keep = photos[i].mine ?? true;
   render();
 }
 $('levels').onclick = e => {
@@ -582,33 +587,32 @@ const hm = d => `${d.getHours()}:${two(d.getMinutes())}`;
 const md = d => `${d.getMonth() + 1}/${d.getDate()} ${hm(d)}`;
 function render() {
   for (const b of $('levels').children) b.classList.toggle('on', +b.dataset.k === level);
-  const box = $('groups');
-  if (!groups.length) {
-    box.innerHTML = '<p class="msg">似ている写真は見つかりませんでした。「ゆるめ」にすると見つかるかもしれません。</p>';
-  } else {
-    const inGroups = groups.reduce((s, g) => s + g.length, 0);
-    box.innerHTML = `<p class="msg good">似ている写真が ${groups.length} 組（${inGroups} 枚）見つかりました。</p>`
-      + groups.map((g, gi) => {
-        const ds = g.map(i => photos[i].date).filter(Boolean);
-        let when = '';
-        if (ds.length) {
-          const a = ds[0], b = ds[ds.length - 1], sameDay = a.toDateString() === b.toDateString();
-          when = md(a) + (sameDay && hm(a) === hm(b) ? '' : '〜' + (sameDay ? hm(b) : md(b)));
-        }
-        return `<div class="group" data-g="${gi}"><h3><b>${gi + 1} 組目</b>　${g.length} 枚 <span class="gk"></span>　<span class="small">${esc(when)}</span></h3>`
-          + `<div class="thumbs">${g.map(i => photoHtml(i)).join('')}</div></div>`;
-      }).join('');
-  }
-  const singles = photos.filter(p => p.g < 0).length;
-  $('singles').textContent = singles ? `似ている写真がない ${singles} 枚は、そのままのこします。` : '';
+  const inGroups = groups.reduce((s, g) => s + g.length, 0);
+  $('groups').innerHTML = (groups.length
+    ? `<p class="msg good">似ている写真が ${groups.length} 組（${inGroups} 枚）見つかりました。</p>`
+    : '<p class="msg">似ている写真は見つかりませんでした。「ゆるめ」にすると見つかるかもしれません。</p>')
+    + groups.map((g, gi) => {
+      const ds = g.map(i => photos[i].date).filter(Boolean);
+      let when = '';
+      if (ds.length) {
+        const a = ds[0], b = ds[ds.length - 1], sameDay = a.toDateString() === b.toDateString();
+        when = md(a) + (sameDay && hm(a) === hm(b) ? '' : '〜' + (sameDay ? hm(b) : md(b)));
+      }
+      return `<div class="group" data-g="${gi}"><h3><b>${gi + 1} 組目</b>　${g.length} 枚 <span class="gk"></span>　<span class="small">${esc(when)}</span></h3>`
+        + `<div class="thumbs">${g.map(i => photoHtml(i)).join('')}</div></div>`;
+    }).join('')
+    // どの組にも入らなかった写真も全部ならべる（はじめは全部のこす）
+    + (others.length ? `<div class="group" data-g="o"><h3><b>そのほかの写真</b>　${others.length} 枚 <span class="gk"></span>　<span class="small">いらない写真は押して ✓ をはずしてください</span></h3>`
+      + `<div class="thumbs">${others.map(i => photoHtml(i)).join('')}</div></div>` : '');
   updateCounts();
 }
 function photoHtml(i) {
   const p = photos[i];
-  return `<figure class="ph" data-i="${i}" title="${esc(p.path)}"><img src="${p.thumb}" alt="" loading="lazy">`
+  return `<figure class="ph" data-i="${i}" title="${esc(p.path)}">`
+    + (p.thumb ? `<img src="${p.thumb}" alt="" loading="lazy" style="aspect-ratio: ${p.aspect}">` : '<div class="noimg">中を見られない<br>形式の写真</div>')
     + `<span class="mark"></span>${p.best ? '<span class="best">おすすめ</span>' : ''}`
     + `<figcaption><span>${esc(p.path.split('/').pop())}</span>`
-    + `<button type="button" class="zoom" title="大きく見る">🔍</button></figcaption></figure>`;
+    + (p.thumb ? '<button type="button" class="zoom" title="大きく見る">🔍</button>' : '') + '</figcaption></figure>';
 }
 function updateCounts() {
   for (const el of document.querySelectorAll('.ph')) {
@@ -617,7 +621,7 @@ function updateCounts() {
     el.querySelector('.mark').textContent = p.keep ? '✓ のこす' : 'はずす';
   }
   for (const el of document.querySelectorAll('.group')) {
-    const g = groups[+el.dataset.g];
+    const g = el.dataset.g === 'o' ? others : groups[+el.dataset.g];
     el.querySelector('.gk').textContent = `→ ${g.filter(i => photos[i].keep).length} 枚のこす`;
   }
   const keep = photos.filter(p => p.keep).length;
@@ -640,23 +644,27 @@ $('groups').onclick = e => {
 
 /* ===== 大きく見る ===== */
 let vNow = -1, vUrl = null;
+// 大きく見る画面で ← → で回る写真：組の写真か、そのほかの写真（中を見られない写真は飛ばす）
+const listOf = i => photos[i].g >= 0 ? groups[photos[i].g] : others.filter(k => photos[k].thumb);
 function openViewer(i) {
   vNow = i;
   $('viewer').hidden = false;
   showViewer();
 }
 function showViewer() {
-  const p = photos[vNow], g = groups[p.g];
+  const p = photos[vNow], g = listOf(vNow);
   if (vUrl) URL.revokeObjectURL(vUrl);
   $('vImg').src = p.thumb;              // まず小さい写真を出して、大きい写真に入れかえる
   vUrl = URL.createObjectURL(p.file);
   const want = vNow, big = new Image();
   big.onload = () => { if (vNow === want) $('vImg').src = big.src; };
   big.src = vUrl;
-  $('vTitle').textContent = `${p.g + 1} 組目　${g.indexOf(vNow) + 1} / ${g.length} 枚目　${p.path}${p.date ? '　' + md(p.date) : ''}${p.best ? '　（おすすめ）' : ''}`;
+  $('vTitle').textContent = `${p.g >= 0 ? `${p.g + 1} 組目` : 'そのほかの写真'}　${g.indexOf(vNow) + 1} / ${g.length} 枚目　${p.path}${p.date ? '　' + md(p.date) : ''}${p.best ? '　（おすすめ）' : ''}`;
   $('vKeep').textContent = p.keep ? '✓ のこす（押すと はずす）' : 'はずす（押すと のこす）';
   $('vKeep').classList.toggle('off', !p.keep);
   $('vStrip').innerHTML = g.map(i => `<img src="${photos[i].thumb}" data-i="${i}" class="${photos[i].keep ? 'keep' : ''} ${i === vNow ? 'now' : ''}" alt="">`).join('');
+  const now = $('vStrip').querySelector('.now');
+  if (now) now.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 function closeViewer() {
   $('viewer').hidden = true;
@@ -665,7 +673,7 @@ function closeViewer() {
   $('vImg').removeAttribute('src');
 }
 function step(d) {
-  const g = groups[photos[vNow].g], k = g.indexOf(vNow);
+  const g = listOf(vNow), k = g.indexOf(vNow);
   vNow = g[(k + d + g.length) % g.length];
   showViewer();
 }
