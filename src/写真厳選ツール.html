@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写真厳選ツール</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f4f2;
+  --card: #fcfcfb;
+  --line: #dcdbd6;
+  --text: #0b0b0b;
+  --text2: #52514e;
+  --muted: #7a7974;
+  --accent: #2a78d6;
+  --accent-text: #ffffff;
+  --drop: #eef4fc;
+  --good: #008300;
+  --good-bg: #e3f4e3;
+  --bad: #c2410c;
+  --badge: #b45309;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #121211;
+    --card: #1a1a19;
+    --line: #3a3a37;
+    --text: #ffffff;
+    --text2: #c3c2b7;
+    --muted: #93928a;
+    --accent: #3987e5;
+    --drop: #1c2633;
+    --good: #4cb84c;
+    --good-bg: #1d3a1f;
+    --bad: #f08a5d;
+    --badge: #f0a14a;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: "Yu Gothic UI", "Yu Gothic", "Meiryo", "Hiragino Sans", sans-serif;
+  font-size: 15px; line-height: 1.6;
+}
+main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+h1 { font-size: 24px; margin: 0 0 8px; }
+.example {
+  background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  border-radius: 8px; padding: 10px 14px; margin: 0 0 20px; color: var(--text2);
+}
+.example b { color: var(--text); }
+section.step {
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 16px 18px 18px; margin: 0 0 16px;
+}
+section.step.off { opacity: .45; pointer-events: none; }
+section.step h2 { font-size: 18px; margin: 0 0 6px; display: flex; align-items: center; gap: 10px; }
+.num {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-text);
+  font-size: 15px; font-weight: bold;
+}
+.hint { color: var(--text2); margin: 0 0 10px; }
+.small { font-size: 13px; color: var(--muted); }
+button {
+  font: inherit; cursor: pointer; border-radius: 6px; padding: 6px 14px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text);
+}
+button.main { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: bold; padding: 8px 22px; }
+button:disabled { opacity: .5; cursor: default; }
+.drop {
+  border: 2px dashed var(--line); border-radius: 10px; padding: 22px 16px; text-align: center;
+  background: var(--bg);
+}
+.drop.over { border-color: var(--accent); background: var(--drop); }
+.prog { margin: 12px 0 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bar { flex: 1 1 260px; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+.msg { margin: 12px 0 0; font-weight: bold; }
+.msg:empty { display: none; }
+.msg.good { color: var(--good); }
+.msg.bad { color: var(--bad); }
+
+.level { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: bold; position: relative; }
+
+.group { border-top: 1px solid var(--line); padding: 12px 0 14px; }
+.group h3 { font-size: 15px; margin: 0 0 8px; font-weight: normal; color: var(--text2); }
+.group h3 b { color: var(--text); font-size: 16px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 10px; }
+.ph {
+  position: relative; margin: 0; padding: 3px; border-radius: 9px; cursor: pointer;
+  border: 3px solid var(--line); background: var(--bg); max-width: 100%;
+  display: inline-flex; flex-direction: column;
+}
+.ph img { display: block; height: 170px; max-width: 100%; object-fit: contain; border-radius: 5px; }
+.ph:not(.keep) img { opacity: .55; }
+.ph.keep { border-color: var(--good); background: var(--good-bg); }
+.ph .mark {
+  position: absolute; left: 8px; top: 8px; padding: 1px 9px 1px 7px; border-radius: 12px;
+  font-size: 13px; font-weight: bold; background: rgba(0, 0, 0, .6); color: #fff;
+}
+.ph.keep .mark { background: var(--good); }
+.ph .best {
+  position: absolute; left: 8px; bottom: 32px; padding: 1px 8px; border-radius: 12px;
+  font-size: 12px; font-weight: bold; background: var(--badge); color: #fff;
+}
+/* 名前の行は写真の幅に合わせる（長い名前は … で切る） */
+.ph figcaption {
+  width: 0; min-width: 100%;
+  font-size: 12px; color: var(--text2); display: flex; justify-content: space-between; align-items: center;
+  gap: 4px; padding: 3px 2px 0;
+}
+.ph figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ph .zoom { padding: 0 6px; font-size: 13px; line-height: 1.5; flex: none; }
+.count { font-size: 17px; margin: 0 0 12px; }
+.count b { font-size: 22px; color: var(--good); }
+footer { text-align: center; margin-top: 24px; }
+
+/* 大きく見る画面 */
+#viewer {
+  position: fixed; inset: 0; z-index: 10; background: rgba(12, 12, 12, .96); color: #fff;
+  display: flex; flex-direction: column;
+}
+#viewer button { background: #2b2b2a; border-color: #555; color: #fff; }
+#viewer button.main { background: var(--good); border-color: var(--good); }
+#viewer button.main.off { background: #2b2b2a; border-color: #777; }
+.vtop { display: flex; align-items: center; gap: 12px; padding: 10px 16px; }
+.vtop span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vimg { flex: 1; min-height: 0; display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+.vimg img { flex: 1; min-width: 0; height: 100%; object-fit: contain; }
+.vnav { font-size: 28px; padding: 4px 12px; flex: none; }
+.vbottom { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 10px 16px; flex-wrap: wrap; }
+.vbottom .small { color: #aaa; }
+.vstrip { display: flex; gap: 6px; padding: 0 16px 14px; overflow-x: auto; justify-content: safe center; }
+.vstrip img { height: 64px; border-radius: 4px; border: 3px solid transparent; cursor: pointer; opacity: .45; }
+.vstrip img.keep { opacity: 1; }
+.vstrip img.now { border-color: #fff; }
+@media (max-width: 600px) {
+  .ph img { height: 120px; }
+  .vnav { display: none; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>写真厳選ツール</h1>
+  <p class="example"><b>たとえば：</b>現場で同じ場所を何枚も撮った写真から、いちばんよく撮れた 1 枚だけをのこす。</p>
+
+  <section class="step" id="step1">
+    <h2><span class="num">1</span>写真のフォルダをえらぶ</h2>
+    <p class="hint">写真が入っているフォルダをえらぶか、この枠にドラッグしてください。</p>
+    <div class="drop" id="drop">
+      <button class="main" id="pick">フォルダをえらぶ</button>
+      <input type="file" id="dirInput" webkitdirectory multiple hidden>
+    </div>
+    <div class="prog" id="prog" hidden><div class="bar"><i id="barIn"></i></div><span id="progText"></span></div>
+    <p class="msg" id="msg1"></p>
+  </section>
+
+  <section class="step off" id="step2">
+    <h2><span class="num">2</span>のこす写真をえらぶ</h2>
+    <p class="hint">似ている写真を組にして並べました。いちばんくっきり写っている 1 枚に <b>✓ のこす</b> がついています。写真を押すと ✓ がつく／はずれます。🔍 で大きく見られます。</p>
+    <div class="level">
+      <span>組の作り方：</span>
+      <span class="seg" id="levels"><button type="button" data-k="0">きびしめ</button><button type="button" data-k="1">ふつう</button><button type="button" data-k="2">ゆるめ</button></span>
+      <span class="small">ちがう写真まで組になるときは「きびしめ」、同じ写真が別の組に分かれるときは「ゆるめ」</span>
+    </div>
+    <div id="groups"></div>
+    <p class="small" id="singles"></p>
+  </section>
+
+  <section class="step off" id="step3">
+    <h2><span class="num">3</span>のこす写真を保存する</h2>
+    <p class="hint" id="saveHint">保存する場所をえらぶと、そこに「厳選_日付」フォルダを作って、のこす写真をコピーします。もとの写真はそのままです。</p>
+    <p class="count" id="count"></p>
+    <button class="main" id="save">のこす写真をコピーする</button>
+    <p class="msg" id="msg3"></p>
+  </section>
+
+  <footer class="small">写真厳選ツール v1.0.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
+</main>
+
+<div id="viewer" hidden>
+  <div class="vtop"><span id="vTitle"></span><button type="button" id="vClose">× とじる</button></div>
+  <div class="vimg"><button type="button" class="vnav" id="vPrev">‹</button><img id="vImg" alt=""><button type="button" class="vnav" id="vNext">›</button></div>
+  <div class="vbottom"><button type="button" class="main" id="vKeep"></button><span class="small">← → で となりの写真　スペースで ✓</span></div>
+  <div class="vstrip" id="vStrip"></div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|heic|heif|tiff?)$/i;
+const OUT_PREFIX = '厳選_';          // このツールが作るフォルダ（読み込むときは飛ばす）
+const LEVELS = [0.75, 0.67, 0.6];    // きびしめ・ふつう・ゆるめ：この数より似ていれば同じ組
+const ROUGH = 0.5;                   // 大まかなふるい分け（これより下はくわしく調べない）
+const MISSING = 0.4;                 // くわしく調べなかった 2 枚の似ている度合い（組の中の平均を出すとき）
+
+let photos = [];   // { file, path, date, aspect, sharp, thumb, f, bad, keep, mine, g }
+let pairs = [];    // { i, j, s }：似ている度合いが LEVELS の最小より上の 2 枚
+let groups = [];   // 写真の番号の配列
+let level = 1;
+let srcDir = null; // えらんだフォルダ（保存の画面をそこから開く）
+let busy = false;
+
+/* ===== 1. 写真を集める ===== */
+$('pick').onclick = async () => {
+  if (busy) return;
+  if (window.showDirectoryPicker) {
+    let dir;
+    try { dir = await window.showDirectoryPicker({ id: 'gensenSrc', mode: 'read' }); }
+    catch (e) {
+      if (e.name === 'AbortError') return;
+      $('dirInput').click();
+      return;
+    }
+    const items = [];
+    await walkHandle(dir, '', items);
+    srcDir = dir;
+    start(items, dir.name);
+  } else $('dirInput').click();
+};
+async function walkHandle(dir, path, out) {
+  for await (const h of dir.values()) {
+    if (h.kind === 'file') out.push({ file: await h.getFile(), path: path + h.name });
+    else if (!h.name.startsWith(OUT_PREFIX) && !h.name.startsWith('.')) await walkHandle(h, path + h.name + '/', out);
+  }
+}
+$('dirInput').addEventListener('change', () => {
+  const files = [...$('dirInput').files];
+  $('dirInput').value = '';
+  if (!files.length) return;
+  const top = (files[0].webkitRelativePath || '').split('/')[0];
+  srcDir = null;
+  // webkitRelativePath は「えらんだフォルダ名/…」なので、先頭のフォルダ名を外す
+  start(files.map(f => ({ file: f, path: (f.webkitRelativePath || f.name).split('/').slice(1).join('/') || f.name }))
+    .filter(it => !it.path.split('/').slice(0, -1).some(d => d.startsWith(OUT_PREFIX))), top);
+});
+const drop = $('drop');
+document.addEventListener('dragover', e => {
+  e.preventDefault();
+  const on = !busy && e.target.closest && e.target.closest('#drop');
+  e.dataTransfer.dropEffect = on ? 'copy' : 'none';
+  drop.classList.toggle('over', !!on);
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) drop.classList.remove('over'); });
+document.addEventListener('drop', async e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  if (busy || !e.target.closest || !e.target.closest('#drop')) return;
+  const entries = [...e.dataTransfer.items].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  const items = [];
+  const walk = async (en, path) => {
+    if (en.isFile) items.push({ file: await new Promise((res, rej) => en.file(res, rej)), path: path + en.name });
+    else if (en.isDirectory && !en.name.startsWith(OUT_PREFIX)) {
+      const reader = en.createReader();
+      for (;;) {
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        if (!batch.length) break;
+        for (const c of batch) await walk(c, path + en.name + '/');
+      }
+    }
+  };
+  // フォルダを 1 つ落としたときは、その中を「えらんだフォルダ」として扱う
+  const one = entries.length === 1 && entries[0].isDirectory;
+  if (one) {
+    const reader = entries[0].createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const c of batch) await walk(c, '');
+    }
+  } else for (const en of entries) await walk(en, '');
+  srcDir = null;
+  start(items, one ? entries[0].name : '');
+});
+
+/* ===== 2. 写真を 1 枚ずつ調べる ===== */
+async function start(items, folderName) {
+  items = items.filter(it => IMG_EXT.test(it.path) && !it.path.split('/').some(s => s.startsWith('.')));
+  for (const p of photos) if (p.thumb) URL.revokeObjectURL(p.thumb);
+  photos = []; pairs = []; groups = [];
+  $('groups').innerHTML = ''; $('singles').textContent = ''; $('msg3').textContent = '';
+  $('step2').classList.add('off'); $('step3').classList.add('off');
+  if (!items.length) { msg('msg1', '写真（JPEG・PNG など）が見つかりませんでした。', 'bad'); return; }
+  busy = true; $('pick').disabled = true;
+  msg('msg1', '');
+  try {
+    photos = items.map(it => ({ file: it.file, path: it.path }));
+    let done = 0;
+    progress(0, `写真を読みこみ中… 0 / ${photos.length} 枚`);
+    await pool(photos, 3, async p => {
+      await analyze(p);
+      done++;
+      progress(done / photos.length * 0.6, `写真を読みこみ中… ${done} / ${photos.length} 枚`);
+    });
+    // 撮った順（撮影日時がない写真は後ろに、名前の順）
+    photos.sort((a, b) => (a.date ? a.date.getTime() : Infinity) - (b.date ? b.date.getTime() : Infinity)
+      || a.path.localeCompare(b.path, 'ja', { numeric: true }));
+    await findPairs(r => progress(0.6 + r * 0.4, '似ている写真をさがしています…'));
+    $('prog').hidden = true;
+    for (const p of photos) { p.keep = true; p.mine = undefined; }
+    regroup();
+    const bad = photos.filter(p => p.bad).length;
+    msg('msg1', `${folderName ? `「${folderName}」の ` : ''}写真 ${photos.length} 枚を読みこみました。`
+      + (bad ? `（${bad} 枚は読めない形式なので、調べずにそのままのこします）` : ''), 'good');
+    $('step2').classList.remove('off'); $('step3').classList.remove('off');
+  } catch (e) {
+    console.error(e);
+    $('prog').hidden = true;
+    msg('msg1', 'うまく読みこめませんでした：' + (e.message || e), 'bad');
+  } finally {
+    busy = false; $('pick').disabled = false;
+  }
+}
+async function pool(list, n, fn) {
+  let k = 0;
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => {
+    while (k < list.length) await fn(list[k++]);
+  }));
+}
+function progress(r, text) {
+  $('prog').hidden = false;
+  $('barIn').style.width = (r * 100).toFixed(1) + '%';
+  $('progText').textContent = text;
+}
+function msg(id, text, cls) { $(id).textContent = text; $(id).className = 'msg ' + (cls || ''); }
+
+async function decode(file) {
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch (e) {
+    // createImageBitmap が使えないときは <img> で開く（写真の向きはブラウザがなおす）
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img;
+    } finally { URL.revokeObjectURL(url); }
+  }
+}
+async function analyze(p) {
+  p.date = await readDate(p.file);
+  let src;
+  try { src = await decode(p.file); }
+  catch (e) { p.bad = true; return; }
+  const W = src.width || src.naturalWidth, H = src.height || src.naturalHeight;
+  if (!W || !H) { p.bad = true; return; }
+  p.aspect = W / H;
+  // くっきり度は 1024 の大きさで、組を作る目じるしと画面の写真は 400 の大きさで作る
+  const c1 = canvasOf(W, H, 1024), x1 = c1.getContext('2d', { willReadFrequently: true });
+  x1.imageSmoothingQuality = 'high';
+  x1.drawImage(src, 0, 0, c1.width, c1.height);
+  if (src.close) src.close();
+  p.sharp = sharpness(gray(x1.getImageData(0, 0, c1.width, c1.height).data), c1.width, c1.height);
+  const c2 = canvasOf(c1.width, c1.height, 400), x2 = c2.getContext('2d', { willReadFrequently: true });
+  x2.imageSmoothingQuality = 'high';
+  x2.drawImage(c1, 0, 0, c2.width, c2.height);
+  p.f = features(gray(x2.getImageData(0, 0, c2.width, c2.height).data), c2.width, c2.height);
+  const blob = await new Promise(res => c2.toBlob(res, 'image/jpeg', 0.85));
+  p.thumb = URL.createObjectURL(blob);
+}
+function canvasOf(W, H, max) {
+  const s = Math.min(1, max / Math.max(W, H)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(W * s)); c.height = Math.max(1, Math.round(H * s));
+  return c;
+}
+function gray(d) {
+  const g = new Float32Array(d.length / 4);
+  for (let i = 0, k = 0; i < g.length; i++, k += 4) g[i] = 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2];
+  return g;
+}
+// くっきり度：となりとの明るさの差の大きさ（写真全体の明るさの散らばりで割って、明るさのちがいを消す）
+function sharpness(g, w, h) {
+  let lap = 0, s = 0, s2 = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+    lap += Math.abs(4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]);
+  }
+  for (let i = 0; i < g.length; i++) { s += g[i]; s2 += g[i] * g[i]; }
+  const n = g.length, sd = Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2));
+  return lap / Math.max(1, (w - 2) * (h - 2)) / (sd + 1);
+}
+
+/* 組を作る目じるし：写真を 32×32 に縮めた「明るさ」と「形（明るさの変わり目）」。
+   ズームのちがいに合わせるため、真ん中を 89%・80% に切りぬいたものも作る。16×16・8×8 はその縮小 */
+const VIEWS = [1, 0.89, 0.8];
+function features(g, w, h) {
+  return VIEWS.map(s => {
+    const N = 32, sum = new Float32Array(N * N), cnt = new Float32Array(N * N);
+    const bw = w * s, bh = h * s, x0 = (w - bw) / 2, y0 = (h - bh) / 2;
+    const col = new Int16Array(w), row = new Int16Array(h);
+    for (let x = 0; x < w; x++) col[x] = Math.floor((x + 0.5 - x0) / bw * N);
+    for (let y = 0; y < h; y++) row[y] = Math.floor((y + 0.5 - y0) / bh * N);
+    for (let y = 0; y < h; y++) {
+      const r = row[y];
+      if (r < 0 || r >= N) continue;
+      for (let x = 0; x < w; x++) {
+        const c = col[x];
+        if (c < 0 || c >= N) continue;
+        sum[r * N + c] += g[y * w + x]; cnt[r * N + c]++;
+      }
+    }
+    const lum = new Float32Array(N * N);
+    for (let i = 0; i < lum.length; i++) lum[i] = sum[i] / Math.max(1, cnt[i]);
+    const edge = new Float32Array(N * N);
+    for (let y = 1; y < N - 1; y++) for (let x = 1; x < N - 1; x++) {
+      const i = y * N + x;
+      edge[i] = Math.hypot(lum[i + 1] - lum[i - 1], lum[i + N] - lum[i - N]);
+    }
+    return { 32: [lum, edge], 16: [shrink(lum, N, 2), shrink(edge, N, 2)], 8: [shrink(lum, N, 4), shrink(edge, N, 4)] };
+  });
+}
+function shrink(a, N, k) {
+  const n = N / k, out = new Float32Array(n * n);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) out[((y / k) | 0) * n + ((x / k) | 0)] += a[y * N + x] / (k * k);
+  return out;
+}
+// 2 枚の似ている度合い（-1〜1）。B を (dx, dy) ずらして、重なる所の明るさと形の相関の平均
+function sim(A, B, n, dx, dy) {
+  const x0 = Math.max(0, dx), x1 = n + Math.min(0, dx), y0 = Math.max(0, dy), y1 = n + Math.min(0, dy);
+  const m = (x1 - x0) * (y1 - y0);
+  let r = 0;
+  for (let c = 0; c < 2; c++) {
+    const a = A[c], b = B[c];
+    let sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0, ia = y * n + x0, ib = (y - dy) * n + x0 - dx; x < x1; x++, ia++, ib++) {
+        const va = a[ia], vb = b[ib];
+        sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb;
+      }
+    }
+    const va = saa - sa * sa / m, vb = sbb - sb * sb / m;
+    r += va > 1e-6 && vb > 1e-6 ? (sab - sa * sb / m) / Math.sqrt(va * vb) : 0;
+  }
+  return r / 2;
+}
+function search(A, B, n, cx, cy, R) {
+  let best = { v: -2, dx: 0, dy: 0 };
+  for (let dy = cy - R; dy <= cy + R; dy++) for (let dx = cx - R; dx <= cx + R; dx++) {
+    const v = sim(A, B, n, dx, dy);
+    if (v > best.v) best = { v, dx, dy };
+  }
+  return best;
+}
+const ROUGH_PAIRS = [[0, 0], [2, 0], [0, 2]];
+const FULL_PAIRS = [[0, 0], [1, 0], [2, 0], [0, 1], [0, 2]];
+function rough(a, b) {
+  let v = -2;
+  for (const [i, j] of ROUGH_PAIRS) v = Math.max(v, search(a.f[i][8], b.f[j][8], 8, 0, 0, 1).v);
+  return v;
+}
+function detail(a, b) {
+  // 16×16 で ずれ と ズーム の当たりをつけ、よかった 2 つを 32×32 で確かめる
+  const c = FULL_PAIRS.map(([i, j]) => ({ i, j, ...search(a.f[i][16], b.f[j][16], 16, 0, 0, 2) }))
+    .sort((p, q) => q.v - p.v);
+  let v = -2;
+  for (const t of c.slice(0, 2)) v = Math.max(v, search(a.f[t.i][32], b.f[t.j][32], 32, 2 * t.dx, 2 * t.dy, 1).v);
+  return v;
+}
+async function findPairs(onProgress) {
+  const n = photos.length, total = n * (n - 1) / 2;
+  let done = 0, t = performance.now();
+  for (let i = 0; i < n; i++) {
+    const a = photos[i];
+    if (!a.bad) for (let j = i + 1; j < n; j++) {
+      const b = photos[j];
+      if (b.bad || Math.abs(Math.log(a.aspect / b.aspect)) > 0.15) continue; // 縦長と横長は別
+      if (rough(a, b) < ROUGH) continue;
+      const s = detail(a, b);
+      if (s >= LEVELS[LEVELS.length - 1]) pairs.push({ i, j, s });
+    }
+    done += n - 1 - i;
+    if (performance.now() - t > 40) {
+      onProgress(total ? done / total : 1);
+      await new Promise(r => setTimeout(r));
+      t = performance.now();
+    }
+  }
+}
+
+/* ===== 3. 組を作る ===== */
+function regroup() {
+  const T = LEVELS[level], n = photos.length;
+  // 似ている 2 枚をつないで、つながったものをまとめる
+  const parent = photos.map((_, i) => i);
+  const root = i => parent[i] === i ? i : (parent[i] = root(parent[i]));
+  for (const p of pairs) if (p.s >= T) parent[root(p.i)] = root(p.j);
+  const comps = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = root(i);
+    if (!comps.has(r)) comps.set(r, []);
+    comps.get(r).push(i);
+  }
+  // つながりが長くなりすぎないように、組の中の平均で もう一度 分け直す
+  const s = new Map();
+  for (const p of pairs) s.set(p.i * n + p.j, p.s);
+  const simOf = (i, j) => s.get(Math.min(i, j) * n + Math.max(i, j)) ?? MISSING;
+  groups = [];
+  for (const members of comps.values()) {
+    if (members.length < 2) continue;
+    let cl = members.map(i => [i]);
+    for (;;) {
+      let best = null;
+      for (let x = 0; x < cl.length; x++) for (let y = x + 1; y < cl.length; y++) {
+        let sum = 0;
+        for (const i of cl[x]) for (const j of cl[y]) sum += simOf(i, j);
+        const avg = sum / (cl[x].length * cl[y].length);
+        if (!best || avg > best.avg) best = { x, y, avg };
+      }
+      if (!best || best.avg < T - 0.07) break;
+      cl[best.x] = cl[best.x].concat(cl[best.y]);
+      cl.splice(best.y, 1);
+    }
+    for (const c of cl) if (c.length > 1) groups.push(c.sort((a, b) => a - b));
+  }
+  groups.sort((a, b) => a[0] - b[0]);
+  for (const p of photos) { p.g = -1; p.best = false; }
+  groups.forEach((g, gi) => {
+    let best = g[0];
+    for (const i of g) if (photos[i].sharp > photos[best].sharp) best = i;
+    photos[best].best = true;
+    for (const i of g) {
+      const p = photos[i];
+      p.g = gi;
+      p.keep = p.mine ?? p.best;
+    }
+  });
+  for (const p of photos) if (p.g < 0) p.keep = true;
+  render();
+}
+$('levels').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b || busy) return;
+  level = +b.dataset.k;
+  regroup();
+};
+
+/* ===== 画面 ===== */
+const two = n => String(n).padStart(2, '0');
+const hm = d => `${d.getHours()}:${two(d.getMinutes())}`;
+const md = d => `${d.getMonth() + 1}/${d.getDate()} ${hm(d)}`;
+function render() {
+  for (const b of $('levels').children) b.classList.toggle('on', +b.dataset.k === level);
+  const box = $('groups');
+  if (!groups.length) {
+    box.innerHTML = '<p class="msg">似ている写真は見つかりませんでした。「ゆるめ」にすると見つかるかもしれません。</p>';
+  } else {
+    const inGroups = groups.reduce((s, g) => s + g.length, 0);
+    box.innerHTML = `<p class="msg good">似ている写真が ${groups.length} 組（${inGroups} 枚）見つかりました。</p>`
+      + groups.map((g, gi) => {
+        const ds = g.map(i => photos[i].date).filter(Boolean);
+        let when = '';
+        if (ds.length) {
+          const a = ds[0], b = ds[ds.length - 1], sameDay = a.toDateString() === b.toDateString();
+          when = md(a) + (sameDay && hm(a) === hm(b) ? '' : '〜' + (sameDay ? hm(b) : md(b)));
+        }
+        return `<div class="group" data-g="${gi}"><h3><b>${gi + 1} 組目</b>　${g.length} 枚 <span class="gk"></span>　<span class="small">${esc(when)}</span></h3>`
+          + `<div class="thumbs">${g.map(i => photoHtml(i)).join('')}</div></div>`;
+      }).join('');
+  }
+  const singles = photos.filter(p => p.g < 0).length;
+  $('singles').textContent = singles ? `似ている写真がない ${singles} 枚は、そのままのこします。` : '';
+  updateCounts();
+}
+function photoHtml(i) {
+  const p = photos[i];
+  return `<figure class="ph" data-i="${i}" title="${esc(p.path)}"><img src="${p.thumb}" alt="" loading="lazy">`
+    + `<span class="mark"></span>${p.best ? '<span class="best">おすすめ</span>' : ''}`
+    + `<figcaption><span>${esc(p.path.split('/').pop())}</span>`
+    + `<button type="button" class="zoom" title="大きく見る">🔍</button></figcaption></figure>`;
+}
+function updateCounts() {
+  for (const el of document.querySelectorAll('.ph')) {
+    const p = photos[+el.dataset.i];
+    el.classList.toggle('keep', p.keep);
+    el.querySelector('.mark').textContent = p.keep ? '✓ のこす' : 'はずす';
+  }
+  for (const el of document.querySelectorAll('.group')) {
+    const g = groups[+el.dataset.g];
+    el.querySelector('.gk').textContent = `→ ${g.filter(i => photos[i].keep).length} 枚のこす`;
+  }
+  const keep = photos.filter(p => p.keep).length;
+  $('count').innerHTML = `のこす写真 <b>${keep}</b> 枚（はずす写真 ${photos.length - keep} 枚）`;
+  $('save').disabled = !keep;
+}
+function toggle(i) {
+  const p = photos[i];
+  p.keep = !p.keep;
+  p.mine = p.keep;
+  updateCounts();
+}
+$('groups').onclick = e => {
+  const f = e.target.closest('.ph');
+  if (!f) return;
+  const i = +f.dataset.i;
+  if (e.target.closest('.zoom')) openViewer(i);
+  else toggle(i);
+};
+
+/* ===== 大きく見る ===== */
+let vNow = -1, vUrl = null;
+function openViewer(i) {
+  vNow = i;
+  $('viewer').hidden = false;
+  showViewer();
+}
+function showViewer() {
+  const p = photos[vNow], g = groups[p.g];
+  if (vUrl) URL.revokeObjectURL(vUrl);
+  $('vImg').src = p.thumb;              // まず小さい写真を出して、大きい写真に入れかえる
+  vUrl = URL.createObjectURL(p.file);
+  const want = vNow, big = new Image();
+  big.onload = () => { if (vNow === want) $('vImg').src = big.src; };
+  big.src = vUrl;
+  $('vTitle').textContent = `${p.g + 1} 組目　${g.indexOf(vNow) + 1} / ${g.length} 枚目　${p.path}${p.date ? '　' + md(p.date) : ''}${p.best ? '　（おすすめ）' : ''}`;
+  $('vKeep').textContent = p.keep ? '✓ のこす（押すと はずす）' : 'はずす（押すと のこす）';
+  $('vKeep').classList.toggle('off', !p.keep);
+  $('vStrip').innerHTML = g.map(i => `<img src="${photos[i].thumb}" data-i="${i}" class="${photos[i].keep ? 'keep' : ''} ${i === vNow ? 'now' : ''}" alt="">`).join('');
+}
+function closeViewer() {
+  $('viewer').hidden = true;
+  if (vUrl) URL.revokeObjectURL(vUrl);
+  vUrl = null; vNow = -1;
+  $('vImg').removeAttribute('src');
+}
+function step(d) {
+  const g = groups[photos[vNow].g], k = g.indexOf(vNow);
+  vNow = g[(k + d + g.length) % g.length];
+  showViewer();
+}
+$('vClose').onclick = closeViewer;
+$('vPrev').onclick = () => step(-1);
+$('vNext').onclick = () => step(1);
+$('vKeep').onclick = () => { toggle(vNow); showViewer(); };
+$('vStrip').onclick = e => { const im = e.target.closest('img'); if (im) { vNow = +im.dataset.i; showViewer(); } };
+document.addEventListener('keydown', e => {
+  if ($('viewer').hidden) return;
+  if (e.key === 'Escape') closeViewer();
+  else if (e.key === 'ArrowLeft') step(-1);
+  else if (e.key === 'ArrowRight') step(1);
+  else if (e.key === ' ' || e.key === 'Enter') { toggle(vNow); showViewer(); }
+  else return;
+  e.preventDefault();
+});
+
+/* ===== 4. 保存 ===== */
+const stamp = () => { const d = new Date(); return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`; };
+if (!window.showDirectoryPicker) {
+  $('save').textContent = 'のこす写真を ZIP でダウンロードする';
+  $('saveHint').textContent = 'のこす写真を「厳選_日付」フォルダに入れた ZIP ファイルをダウンロードします。もとの写真はそのままです。';
+}
+$('save').onclick = async () => {
+  const list = photos.filter(p => p.keep);
+  if (!list.length || busy) return;
+  const name = OUT_PREFIX + stamp();
+  busy = true; $('save').disabled = true;
+  try {
+    if (window.showDirectoryPicker) {
+      let dir;
+      try { dir = await window.showDirectoryPicker({ id: 'gensenOut', mode: 'readwrite', ...(srcDir ? { startIn: srcDir } : {}) }); }
+      catch (e) { if (e.name === 'AbortError') return; throw e; }
+      let out = null, nm = name;
+      for (let k = 2; !out; k++) {
+        // 同じ名前のフォルダがあれば _2・_3 … をつける
+        try { await dir.getDirectoryHandle(nm); nm = `${name}_${k}`; }
+        catch (e) { out = await dir.getDirectoryHandle(nm, { create: true }); }
+      }
+      for (let k = 0; k < list.length; k++) {
+        msg('msg3', `コピー中… ${k + 1} / ${list.length} 枚`);
+        const parts = list[k].path.split('/');
+        let d = out;
+        for (const part of parts.slice(0, -1)) d = await d.getDirectoryHandle(part, { create: true });
+        const w = await (await d.getFileHandle(parts[parts.length - 1], { create: true })).createWritable();
+        await w.write(list[k].file);
+        await w.close();
+      }
+      msg('msg3', `✓ 「${dir.name}」の中に「${nm}」フォルダを作って、${list.length} 枚コピーしました。`, 'good');
+    } else {
+      msg('msg3', 'ZIP を作っています…');
+      const zip = new JSZip();
+      for (const p of list) zip.file(name + '/' + p.path, p.file, { binary: true });
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE', mimeType: 'application/zip', encodeFileName: sjisEncoder() });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name + '.zip';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      msg('msg3', `✓ 「${name}.zip」に ${list.length} 枚入れました（ダウンロードのフォルダを見てください）。`, 'good');
+    }
+  } catch (e) {
+    console.error(e);
+    msg('msg3', '保存できませんでした：' + (e.message || e), 'bad');
+  } finally {
+    busy = false; $('save').disabled = false;
+  }
+};
+
+// Windows のエクスプローラーで ZIP の中の日本語の名前が化けないように、Shift_JIS で書く。
+// 変換表は、ブラウザの Shift_JIS の読み方を逆にたどって作る（Shift_JIS にない字は _ にする）
+function sjisEncoder() {
+  const map = new Map(), dec = new TextDecoder('shift_jis');
+  for (let b = 0xA1; b <= 0xDF; b++) map.set(dec.decode(Uint8Array.of(b)), [b]);
+  for (let a = 0x81; a <= 0xFC; a++) {
+    if (a > 0x9F && a < 0xE0) continue;
+    for (let b = 0x40; b <= 0xFC; b++) {
+      if (b === 0x7F) continue;
+      const c = dec.decode(Uint8Array.of(a, b));
+      if (c.length === 1 && c !== '�' && !map.has(c)) map.set(c, [a, b]);
+    }
+  }
+  return s => {
+    const out = [];
+    for (const ch of s) {
+      const code = ch.codePointAt(0);
+      if (code < 0x80) out.push(code);
+      else out.push(...(map.get(ch) || [0x5F]));
+    }
+    return Uint8Array.from(out);
+  };
+}
+
+/* ===== 撮影日時（Exif） ===== */
+async function readDate(file) {
+  try {
+    const v = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
+    if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+    for (let p = 2; p + 4 <= v.byteLength;) {
+      const marker = v.getUint16(p), size = v.getUint16(p + 2);
+      if (marker === 0xFFE1 && v.getUint32(p + 4) === 0x45786966) return exifDate(v, p + 10);
+      if ((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA) break;
+      p += 2 + size;
+    }
+  } catch (e) { /* 読めない写真は撮影日時なし */ }
+  return null;
+}
+function exifDate(v, t) {
+  const le = v.getUint16(t) === 0x4949;
+  const u16 = o => v.getUint16(t + o, le), u32 = o => v.getUint32(t + o, le);
+  const tags = ifd => {
+    const m = {}, n = u16(ifd);
+    for (let i = 0; i < n; i++) m[u16(ifd + 2 + i * 12)] = ifd + 2 + i * 12;
+    return m;
+  };
+  const ascii = e => {
+    const cnt = u32(e + 4), off = cnt <= 4 ? e + 8 : u32(e + 8);
+    let s = '';
+    for (let i = 0; i < cnt; i++) { const c = v.getUint8(t + off + i); if (!c) break; s += String.fromCharCode(c); }
+    return s;
+  };
+  const ifd0 = tags(u32(4));
+  let e = null;
+  if (ifd0[0x8769]) e = tags(u32(ifd0[0x8769] + 8))[0x9003];
+  e = e || ifd0[0x0132];
+  const m = e && ascii(e).match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+}
+</script>
+</body>
+</html>
