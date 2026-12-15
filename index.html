@@ -104,6 +104,11 @@ button:disabled { opacity: .5; cursor: default; }
 .seg button { border-radius: 0; margin-left: -1px; }
 .seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 .seg button:last-child { border-radius: 0 6px 6px 0; }
+input[type=number] {
+  font: inherit; color: var(--text); background: var(--card); width: 6em;
+  border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+}
+#applyTarget.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: bold; }
 .seg button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: bold; position: relative; }
 
 .group { border-top: 1px solid var(--line); padding: 12px 0 14px; }
@@ -192,6 +197,12 @@ footer { text-align: center; margin-top: 24px; }
       <span class="seg" id="levels"><button type="button" data-k="0">きびしめ</button><button type="button" data-k="1">ふつう</button><button type="button" data-k="2">ゆるめ</button></span>
       <span class="small">ちがう写真まで組になるときは「きびしめ」、同じ写真が別の組に分かれるときは「ゆるめ」</span>
     </div>
+    <div class="level">
+      <span>のこす枚数を決める：</span>
+      <input type="number" id="target" min="1" step="1" inputmode="numeric" placeholder="150"> 枚くらいに
+      <button type="button" id="applyTarget">しぼる</button>
+      <span class="small">似ている写真から順に組にまとめて、のこす写真をこの枚数にします</span>
+    </div>
     <div id="groups"></div>
   </section>
 
@@ -203,7 +214,7 @@ footer { text-align: center; margin-top: 24px; }
     <p class="msg" id="msg3"></p>
   </section>
 
-  <footer class="small">写真厳選ツール v1.2.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
+  <footer class="small">写真厳選ツール v1.3.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
 </main>
 
 <div id="viewer" hidden>
@@ -226,12 +237,17 @@ const MISSING = 0.4;                 // くわしく調べなかった 2 枚の�
 // 離れている（20 m か、記録された誤差の合計の大きいほう。60 m まで）か、向きが 45° より ちがえば別の組。
 // 近くて向きが 20° 以内なら、撮り直しで人や車が動いても組になるように、似ている度合いに 0.1 足す
 const NEAR_M = 20, NEAR_MAX_M = 60, OTHER_DEG = 45, SAME_DEG = 20, SAME_BONUS = 0.1;
+// のこす枚数を決めたとき：くわしく調べなかった 2 枚は大まかな数から 0.2 引き、別の場所・向きの 2 枚は 0.3 引く
+// （同じ場所の似ている写真から先にまとめ、ちがう場所の写真は最後にまとめる）
+const ROUGH_DOWN = 0.2, OTHER_DOWN = 0.3;
 
 let photos = [];   // { file, path, date, lat, lon, err, dir, aspect, sharp, thumb, f, bad, keep, mine, g }
 let pairs = [];    // { i, j, s }：似ている度合いが LEVELS の最小より上の 2 枚
+let simAll = null; // すべての 2 枚の似ている度合い（のこす枚数を決めるときに使う。i < j の三角の表）
 let groups = [];   // 写真の番号の配列
 let others = [];   // どの組にも入らなかった写真の番号
 let level = 1;
+let target = 0;   // のこす枚数（0 のときは「組の作り方」で組を作る）
 let srcDir = null; // えらんだフォルダ（保存の画面をそこから開く）
 let busy = false;
 
@@ -332,6 +348,7 @@ async function start(items, folderName) {
     await findPairs(r => progress(0.6 + r * 0.4, '似ている写真をさがしています…'));
     $('prog').hidden = true;
     for (const p of photos) { p.keep = true; p.mine = undefined; }
+    target = 0;   // 読みこんだあとは「組の作り方」で組を作る
     regroup();
     const bad = photos.filter(p => p.bad).length, geo = photos.filter(p => !p.bad && p.lat != null).length;
     msg('msg1', `${folderName ? `「${folderName}」の ` : ''}写真 ${photos.length} 枚を読みこみました。`
@@ -499,20 +516,22 @@ function place(a, b) {
   const deg = Math.abs((((a.dir - b.dir) % 360) + 540) % 360 - 180);
   return deg > OTHER_DEG ? 'other' : deg <= SAME_DEG ? 'same' : null;
 }
+const triIndex = (i, j, n) => i * n - i * (i + 1) / 2 + (j - i - 1); // i < j
 async function findPairs(onProgress) {
   const n = photos.length, total = n * (n - 1) / 2;
+  simAll = new Float32Array(total).fill(-1);
   let done = 0, t = performance.now();
   for (let i = 0; i < n; i++) {
     const a = photos[i];
     if (!a.bad) for (let j = i + 1; j < n; j++) {
       const b = photos[j];
-      if (b.bad || Math.abs(Math.log(a.aspect / b.aspect)) > 0.15) continue; // 縦長と横長は別
+      if (b.bad || Math.abs(Math.log(a.aspect / b.aspect)) > 0.15) continue; // 縦長と横長は別（-1 のまま）
       const where = place(a, b);
-      if (where === 'other') continue;
       const bonus = where === 'same' ? SAME_BONUS : 0;
-      if (rough(a, b) < ROUGH - bonus) continue;
-      const s = detail(a, b) + bonus;
-      if (s >= LEVELS[LEVELS.length - 1]) pairs.push({ i, j, s });
+      const r = rough(a, b);
+      const s = (r >= ROUGH - bonus ? detail(a, b) : r - ROUGH_DOWN) + bonus;
+      simAll[triIndex(i, j, n)] = where === 'other' ? s - OTHER_DOWN : s;
+      if (where !== 'other' && s >= LEVELS[LEVELS.length - 1]) pairs.push({ i, j, s });
     }
     done += n - 1 - i;
     if (performance.now() - t > 40) {
@@ -525,39 +544,7 @@ async function findPairs(onProgress) {
 
 /* ===== 3. 組を作る ===== */
 function regroup() {
-  const T = LEVELS[level], n = photos.length;
-  // 似ている 2 枚をつないで、つながったものをまとめる
-  const parent = photos.map((_, i) => i);
-  const root = i => parent[i] === i ? i : (parent[i] = root(parent[i]));
-  for (const p of pairs) if (p.s >= T) parent[root(p.i)] = root(p.j);
-  const comps = new Map();
-  for (let i = 0; i < n; i++) {
-    const r = root(i);
-    if (!comps.has(r)) comps.set(r, []);
-    comps.get(r).push(i);
-  }
-  // つながりが長くなりすぎないように、組の中の平均で もう一度 分け直す
-  const s = new Map();
-  for (const p of pairs) s.set(p.i * n + p.j, p.s);
-  const simOf = (i, j) => s.get(Math.min(i, j) * n + Math.max(i, j)) ?? (place(photos[i], photos[j]) === 'other' ? 0 : MISSING);
-  groups = [];
-  for (const members of comps.values()) {
-    if (members.length < 2) continue;
-    let cl = members.map(i => [i]);
-    for (;;) {
-      let best = null;
-      for (let x = 0; x < cl.length; x++) for (let y = x + 1; y < cl.length; y++) {
-        let sum = 0;
-        for (const i of cl[x]) for (const j of cl[y]) sum += simOf(i, j);
-        const avg = sum / (cl[x].length * cl[y].length);
-        if (!best || avg > best.avg) best = { x, y, avg };
-      }
-      if (!best || best.avg < T - 0.07) break;
-      cl[best.x] = cl[best.x].concat(cl[best.y]);
-      cl.splice(best.y, 1);
-    }
-    for (const c of cl) if (c.length > 1) groups.push(c.sort((a, b) => a - b));
-  }
+  groups = target ? clusterTo(target) : groupByLevel();
   groups.sort((a, b) => a[0] - b[0]);
   for (const p of photos) { p.g = -1; p.best = false; }
   groups.forEach((g, gi) => {
@@ -574,23 +561,114 @@ function regroup() {
   for (const i of others) photos[i].keep = photos[i].mine ?? true;
   render();
 }
+// 「組の作り方」：似ている度合いが基準より上の 2 枚をつなぐ
+function groupByLevel() {
+  const T = LEVELS[level], n = photos.length;
+  // 似ている 2 枚をつないで、つながったものをまとめる
+  const parent = photos.map((_, i) => i);
+  const root = i => parent[i] === i ? i : (parent[i] = root(parent[i]));
+  for (const p of pairs) if (p.s >= T) parent[root(p.i)] = root(p.j);
+  const comps = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = root(i);
+    if (!comps.has(r)) comps.set(r, []);
+    comps.get(r).push(i);
+  }
+  // つながりが長くなりすぎないように、組の中の平均で もう一度 分け直す
+  const s = new Map();
+  for (const p of pairs) s.set(p.i * n + p.j, p.s);
+  const simOf = (i, j) => s.get(Math.min(i, j) * n + Math.max(i, j)) ?? (place(photos[i], photos[j]) === 'other' ? 0 : MISSING);
+  const out = [];
+  for (const members of comps.values()) {
+    if (members.length < 2) continue;
+    let cl = members.map(i => [i]);
+    for (;;) {
+      let best = null;
+      for (let x = 0; x < cl.length; x++) for (let y = x + 1; y < cl.length; y++) {
+        let sum = 0;
+        for (const i of cl[x]) for (const j of cl[y]) sum += simOf(i, j);
+        const avg = sum / (cl[x].length * cl[y].length);
+        if (!best || avg > best.avg) best = { x, y, avg };
+      }
+      if (!best || best.avg < T - 0.07) break;
+      cl[best.x] = cl[best.x].concat(cl[best.y]);
+      cl.splice(best.y, 1);
+    }
+    for (const c of cl) if (c.length > 1) out.push(c.sort((a, b) => a - b));
+  }
+  return out;
+}
+// 「のこす枚数」：いちばん似ている 2 つ（写真か組）を順にまとめ、組の数（＝のこす枚数）が K になったら止める。
+// 組どうしの似ている度合いは、中の写真どうしの平均
+function clusterTo(K) {
+  const N = photos.length, ids = photos.map((_, i) => i).filter(i => !photos[i].bad);
+  const n = ids.length;
+  K = Math.max(1, K - (N - n));        // 読めない写真はのこす写真に数える
+  if (K >= n) return [];
+  const S = new Float32Array(n * n);
+  for (let x = 0; x < n; x++) for (let y = x + 1; y < n; y++) S[x * n + y] = S[y * n + x] = simAll[triIndex(ids[x], ids[y], N)];
+  const size = new Float32Array(n).fill(1), alive = new Uint8Array(n).fill(1), members = ids.map(i => [i]);
+  const best = new Int32Array(n), bestV = new Float32Array(n);
+  const rowBest = r => {
+    let b = -1, v = -Infinity;
+    for (let c = 0, o = r * n; c < n; c++) if (c !== r && alive[c] && S[o + c] > v) { v = S[o + c]; b = c; }
+    best[r] = b; bestV[r] = v;
+  };
+  for (let r = 0; r < n; r++) rowBest(r);
+  for (let count = n; count > K; count--) {
+    let a = -1;
+    for (let r = 0; r < n; r++) if (alive[r] && (a < 0 || bestV[r] > bestV[a])) a = r;
+    const b = best[a], sa = size[a], sb = size[b];
+    alive[b] = 0;
+    for (let c = 0; c < n; c++) {
+      if (!alive[c] || c === a) continue;
+      S[a * n + c] = S[c * n + a] = (sa * S[a * n + c] + sb * S[b * n + c]) / (sa + sb);
+    }
+    size[a] = sa + sb;
+    members[a] = members[a].concat(members[b]);
+    members[b] = null;
+    for (let r = 0; r < n; r++) {
+      if (!alive[r]) continue;
+      if (r === a || best[r] === a || best[r] === b) rowBest(r);
+      else if (S[r * n + a] > bestV[r]) { best[r] = a; bestV[r] = S[r * n + a]; }
+    }
+  }
+  return members.filter(m => m && m.length > 1).map(m => m.sort((x, y) => x - y));
+}
 $('levels').onclick = e => {
   const b = e.target.closest('button');
   if (!b || busy) return;
   level = +b.dataset.k;
+  target = 0;
   regroup();
 };
+$('applyTarget').onclick = () => {
+  const k = Math.round(+$('target').value);
+  if (busy || !photos.length) return;
+  if (!(k >= 1)) { $('target').focus(); return; }
+  target = k;
+  try { localStorage.setItem('gensenTarget', String(k)); } catch (e) { /* 覚えられなくてもよい */ }
+  for (const p of photos) p.mine = undefined;   // 枚数ぴったりにするため、自分でえらんだ ✓ は消す
+  regroup();
+};
+$('target').addEventListener('keydown', e => { if (e.key === 'Enter') $('applyTarget').click(); });
+try { const v = localStorage.getItem('gensenTarget'); if (v) $('target').value = v; } catch (e) { /* なし */ }
 
 /* ===== 画面 ===== */
 const two = n => String(n).padStart(2, '0');
 const hm = d => `${d.getHours()}:${two(d.getMinutes())}`;
 const md = d => `${d.getMonth() + 1}/${d.getDate()} ${hm(d)}`;
 function render() {
-  for (const b of $('levels').children) b.classList.toggle('on', +b.dataset.k === level);
+  for (const b of $('levels').children) b.classList.toggle('on', !target && +b.dataset.k === level);
+  $('applyTarget').classList.toggle('on', !!target);
   const inGroups = groups.reduce((s, g) => s + g.length, 0);
-  $('groups').innerHTML = (groups.length
-    ? `<p class="msg good">似ている写真が ${groups.length} 組（${inGroups} 枚）見つかりました。</p>`
-    : '<p class="msg">似ている写真は見つかりませんでした。「ゆるめ」にすると見つかるかもしれません。</p>')
+  $('groups').innerHTML = (target
+    ? (groups.length
+      ? `<p class="msg good">のこす写真が ${target} 枚になるように、似ている写真から順に ${groups.length} 組（${inGroups} 枚）にまとめました。</p>`
+      : `<p class="msg">写真は全部で ${photos.length} 枚なので、まとめなくても ${target} 枚以内です。</p>`)
+    : groups.length
+      ? `<p class="msg good">似ている写真が ${groups.length} 組（${inGroups} 枚）見つかりました。</p>`
+      : '<p class="msg">似ている写真は見つかりませんでした。「ゆるめ」にすると見つかるかもしれません。</p>')
     + groups.map((g, gi) => {
       const ds = g.map(i => photos[i].date).filter(Boolean);
       let when = '';
