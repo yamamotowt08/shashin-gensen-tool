@@ -200,7 +200,7 @@ footer { text-align: center; margin-top: 24px; }
     <p class="msg" id="msg3"></p>
   </section>
 
-  <footer class="small">写真厳選ツール v1.0.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
+  <footer class="small">写真厳選ツール v1.1.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
 </main>
 
 <div id="viewer" hidden>
@@ -219,8 +219,12 @@ const OUT_PREFIX = '厳選_';          // このツールが作るフォルダ�
 const LEVELS = [0.75, 0.67, 0.6];    // きびしめ・ふつう・ゆるめ：この数より似ていれば同じ組
 const ROUGH = 0.5;                   // 大まかなふるい分け（これより下はくわしく調べない）
 const MISSING = 0.4;                 // くわしく調べなかった 2 枚の似ている度合い（組の中の平均を出すとき）
+// 撮った場所と向き（スマホの写真の Exif）：
+// 離れている（20 m か、記録された誤差の合計の大きいほう。60 m まで）か、向きが 45° より ちがえば別の組。
+// 近くて向きが 20° 以内なら、撮り直しで人や車が動いても組になるように、似ている度合いに 0.1 足す
+const NEAR_M = 20, NEAR_MAX_M = 60, OTHER_DEG = 45, SAME_DEG = 20, SAME_BONUS = 0.1;
 
-let photos = [];   // { file, path, date, aspect, sharp, thumb, f, bad, keep, mine, g }
+let photos = [];   // { file, path, date, lat, lon, err, dir, aspect, sharp, thumb, f, bad, keep, mine, g }
 let pairs = [];    // { i, j, s }：似ている度合いが LEVELS の最小より上の 2 枚
 let groups = [];   // 写真の番号の配列
 let level = 1;
@@ -325,8 +329,9 @@ async function start(items, folderName) {
     $('prog').hidden = true;
     for (const p of photos) { p.keep = true; p.mine = undefined; }
     regroup();
-    const bad = photos.filter(p => p.bad).length;
+    const bad = photos.filter(p => p.bad).length, geo = photos.filter(p => !p.bad && p.lat != null).length;
     msg('msg1', `${folderName ? `「${folderName}」の ` : ''}写真 ${photos.length} 枚を読みこみました。`
+      + (geo ? `${geo === photos.length - bad ? 'どれも' : `${geo} 枚は`}撮った場所・向きもくらべました。` : '')
       + (bad ? `（${bad} 枚は読めない形式なので、調べずにそのままのこします）` : ''), 'good');
     $('step2').classList.remove('off'); $('step3').classList.remove('off');
   } catch (e) {
@@ -364,7 +369,7 @@ async function decode(file) {
   }
 }
 async function analyze(p) {
-  p.date = await readDate(p.file);
+  Object.assign(p, await readExif(p.file));
   let src;
   try { src = await decode(p.file); }
   catch (e) { p.bad = true; return; }
@@ -481,6 +486,15 @@ function detail(a, b) {
   for (const t of c.slice(0, 2)) v = Math.max(v, search(a.f[t.i][32], b.f[t.j][32], 32, 2 * t.dx, 2 * t.dy, 1).v);
   return v;
 }
+// 撮った場所と向きでくらべる：'other'＝別の場所か別の向き、'same'＝同じ場所で同じ向き、null＝わからない
+function place(a, b) {
+  if (a.lat == null || b.lat == null) return null;
+  const dy = (b.lat - a.lat) * 111320, dx = (b.lon - a.lon) * 111320 * Math.cos(a.lat * Math.PI / 180);
+  if (Math.hypot(dx, dy) > Math.min(NEAR_MAX_M, Math.max(NEAR_M, (a.err || 0) + (b.err || 0)))) return 'other';
+  if (a.dir == null || b.dir == null) return null;
+  const deg = Math.abs((((a.dir - b.dir) % 360) + 540) % 360 - 180);
+  return deg > OTHER_DEG ? 'other' : deg <= SAME_DEG ? 'same' : null;
+}
 async function findPairs(onProgress) {
   const n = photos.length, total = n * (n - 1) / 2;
   let done = 0, t = performance.now();
@@ -489,8 +503,11 @@ async function findPairs(onProgress) {
     if (!a.bad) for (let j = i + 1; j < n; j++) {
       const b = photos[j];
       if (b.bad || Math.abs(Math.log(a.aspect / b.aspect)) > 0.15) continue; // 縦長と横長は別
-      if (rough(a, b) < ROUGH) continue;
-      const s = detail(a, b);
+      const where = place(a, b);
+      if (where === 'other') continue;
+      const bonus = where === 'same' ? SAME_BONUS : 0;
+      if (rough(a, b) < ROUGH - bonus) continue;
+      const s = detail(a, b) + bonus;
       if (s >= LEVELS[LEVELS.length - 1]) pairs.push({ i, j, s });
     }
     done += n - 1 - i;
@@ -518,7 +535,7 @@ function regroup() {
   // つながりが長くなりすぎないように、組の中の平均で もう一度 分け直す
   const s = new Map();
   for (const p of pairs) s.set(p.i * n + p.j, p.s);
-  const simOf = (i, j) => s.get(Math.min(i, j) * n + Math.max(i, j)) ?? MISSING;
+  const simOf = (i, j) => s.get(Math.min(i, j) * n + Math.max(i, j)) ?? (place(photos[i], photos[j]) === 'other' ? 0 : MISSING);
   groups = [];
   for (const members of comps.values()) {
     if (members.length < 2) continue;
@@ -743,21 +760,21 @@ function sjisEncoder() {
   };
 }
 
-/* ===== 撮影日時（Exif） ===== */
-async function readDate(file) {
+/* ===== 撮影日時・撮った場所・向き（Exif） ===== */
+async function readExif(file) {
   try {
     const v = new DataView(await file.slice(0, 256 * 1024).arrayBuffer());
-    if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+    if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return {};
     for (let p = 2; p + 4 <= v.byteLength;) {
       const marker = v.getUint16(p), size = v.getUint16(p + 2);
-      if (marker === 0xFFE1 && v.getUint32(p + 4) === 0x45786966) return exifDate(v, p + 10);
+      if (marker === 0xFFE1 && v.getUint32(p + 4) === 0x45786966) return parseTiff(v, p + 10);
       if ((marker & 0xFF00) !== 0xFF00 || marker === 0xFFDA) break;
       p += 2 + size;
     }
-  } catch (e) { /* 読めない写真は撮影日時なし */ }
-  return null;
+  } catch (e) { /* 読めない写真は情報なし */ }
+  return {};
 }
-function exifDate(v, t) {
+function parseTiff(v, t) {
   const le = v.getUint16(t) === 0x4949;
   const u16 = o => v.getUint16(t + o, le), u32 = o => v.getUint32(t + o, le);
   const tags = ifd => {
@@ -771,12 +788,31 @@ function exifDate(v, t) {
     for (let i = 0; i < cnt; i++) { const c = v.getUint8(t + off + i); if (!c) break; s += String.fromCharCode(c); }
     return s;
   };
+  const rat = (e, i = 0) => { const off = u32(e + 8) + i * 8, d = u32(off + 4); return d ? u32(off) / d : NaN; };
+  const out = {};
   const ifd0 = tags(u32(4));
   let e = null;
-  if (ifd0[0x8769]) e = tags(u32(ifd0[0x8769] + 8))[0x9003];
+  try { if (ifd0[0x8769]) e = tags(u32(ifd0[0x8769] + 8))[0x9003]; } catch (err) { /* 日時なし */ }
   e = e || ifd0[0x0132];
   const m = e && ascii(e).match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
-  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+  out.date = m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
+  try {
+    if (ifd0[0x8825]) {
+      const g = tags(u32(ifd0[0x8825] + 8));
+      if (g[2] && g[4]) {
+        const dms = e => rat(e, 0) + rat(e, 1) / 60 + rat(e, 2) / 3600;
+        let lat = dms(g[2]), lon = dms(g[4]);
+        if (g[1] && ascii(g[1]) === 'S') lat = -lat;
+        if (g[3] && ascii(g[3]) === 'W') lon = -lon;
+        if (isFinite(lat) && isFinite(lon) && (lat || lon)) {
+          out.lat = lat; out.lon = lon;
+          if (g[31] && isFinite(rat(g[31]))) out.err = rat(g[31]);   // 位置の誤差（m）
+          if (g[17] && isFinite(rat(g[17]))) out.dir = rat(g[17]);   // 撮った向き（北が 0°）
+        }
+      }
+    }
+  } catch (err) { /* 場所なし */ }
+  return out;
 }
 </script>
 </body>
