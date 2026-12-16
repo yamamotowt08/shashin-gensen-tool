@@ -5,3 +5,8 @@ test/
 *.png
 *.heic
 *.zip
+# アプリ（EXE）を作るときにできるもの
+app/bin/
+app/obj/
+app/tool.html
+*.exe

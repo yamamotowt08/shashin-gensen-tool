@@ -22,8 +22,14 @@
 
 ## 使い方
 
-公開ページ https://yamamotowt08.github.io/shashin-gensen-tool/ を開くと、そのまま使えます。
-ファイルで使うときは、[リリース](https://github.com/yamamotowt08/shashin-gensen-tool/releases/latest) の `shashin-gensen-tool.html`（または `dist/写真厳選ツール.html`）を Edge か Chrome で開きます。インターネットにつながっていなくても動きます。
+使い方は 3 つあります。どれも中身は同じです。
+
+- **EXE 版**：[リリース](https://github.com/yamamotowt08/shashin-gensen-tool/releases/latest) の `ShashinGensenTool.zip` を落として、右クリック →「すべて展開」。中の `写真厳選ツール.exe` をダブルクリックします。インストールはいりません（共有フォルダに置いたままでも使えます）
+  - Windows 10・11 に入っている .NET Framework 4.8 と Microsoft Edge WebView2 ランタイムで動きます
+  - はじめて開いたとき、使う部品をパソコンの中（`%LOCALAPPDATA%\ShashinGensenTool`）に取り出します
+  - 保存先のフォルダを選んだあとの「変更を許可しますか」の確認は出ません
+- **公開ページ**：https://yamamotowt08.github.io/shashin-gensen-tool/ を開くと、そのまま使えます
+- **HTML 版**：リリースの `shashin-gensen-tool.html`（または `dist/写真厳選ツール.html`）を Edge か Chrome で開きます。インターネットにつながっていなくても動きます
 写真はそのパソコンの中で調べるだけで、どこにも送りません。写真位置図の背景には、国土地理院の[地理院タイル](https://maps.gsi.go.jp/development/ichiran.html)（淡色地図・標準地図・写真）をインターネットから読みます（つながっていないときは、背景なしで点と扇だけ出ます）。
 
 - Edge・Chrome では、保存するときに場所をえらぶ画面が出ます（はじめは写真のフォルダ）。ほかのブラウザでは「厳選_日付.zip」をダウンロードします（中の名前は Shift_JIS なので、Windows の「すべて展開」でも化けません）
@@ -49,8 +55,9 @@
 
 ## 作り直し
 
-`src/写真厳選ツール.html` を直したら、footer の `v` を上げて
+`src/写真厳選ツール.html` を直したら、footer の `v` と `app/ShashinGensenTool.csproj` の `<Version>` を上げて
 
-    python3 build.py
+    PATH=$HOME/.dotnet:$PATH python3 build_app.py
 
-で `dist/` に部品（Leaflet 1.9.4（BSD-2-Clause）・JSZip 3.10.1、`vendor/`）を入れた HTML と、公開用の `index.html`・`dist/shashin-gensen-tool.html` ができます。
+で、`dist/` に部品（Leaflet 1.9.4（BSD-2-Clause）・JSZip 3.10.1（MIT）、`vendor/`）を入れた HTML と、公開用の `index.html`・`dist/shashin-gensen-tool.html`、EXE（`dist/写真厳選ツール.exe`）と配る用の `dist/ShashinGensenTool.zip` ができます。HTML だけなら `python3 build.py` です。
+EXE は .NET Framework 4.8 ＋ WebView2 SDK 1.0.4314.35（`app/`）。ツール本体と WebView2 の DLL を EXE の中に入れ、`https://shashin-gensen-tool.local/` というアプリの中だけのアドレスで開きます。部品の利用条件は `vendor/THIRD_PARTY_LICENSES.txt`（ZIP にも入れています）。
