@@ -167,7 +167,9 @@ input[type=number] {
   #map { height: calc(100vh - 80px); }
 }
 .pmk svg { overflow: visible; pointer-events: none; }
-.pmk svg path, .pmk svg circle { pointer-events: visiblePainted; cursor: pointer; }
+.leaflet-marker-icon.pmk.leaflet-interactive { pointer-events: none; }   /* 印の四角い枠は押せない */
+.pmk svg * { pointer-events: none; }
+.pmk svg .hit { pointer-events: all; cursor: pointer; }   /* 押せるのは真ん中の点だけ（扇は押しても反応しない） */
 .pop { text-align: center; font-family: inherit; }
 .pop img { display: block; height: 150px; max-width: 220px; object-fit: contain; margin: 0 auto 4px; border-radius: 4px; }
 .pop .pn { font-weight: bold; word-break: break-all; }
@@ -175,12 +177,18 @@ input[type=number] {
 .pop button { font-size: 13px; padding: 3px 10px; background: #fff; color: #111; border-color: #ccc; }
 .pop button.pk.on { background: #008300; border-color: #008300; color: #fff; font-weight: bold; }
 .ph.flash { outline: 3px solid var(--accent); outline-offset: 2px; }
-.ph .dirb {
-  position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; border-radius: 50%;
-  background: rgba(0, 0, 0, .6); color: #fff; display: flex; align-items: center; justify-content: center;
-  font-size: 14px; font-weight: bold; line-height: 1;
-}
-.ph .dirb i { font-style: normal; display: block; }
+.ph figcaption .dirc { flex: none; font-style: normal; font-weight: bold; color: var(--text2); width: 16px; text-align: center; }
+.ph figcaption .dirc i { display: inline-block; font-style: normal; }
+.pop img { cursor: pointer; }
+.pop.multi .pt { font-weight: bold; margin-bottom: 6px; }
+.pgrid { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.pc { width: 110px; border: 3px solid #ccc; border-radius: 7px; padding: 2px; background: #f6f6f4; }
+.pc.keep { border-color: #008300; background: #e3f4e3; }
+.pc:not(.keep) img { opacity: .55; }
+.pop .pc img { height: 100px; max-width: 100%; margin: 0 auto 2px; }
+.pc .pn { font-size: 11px; font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc .pb { margin-top: 2px; gap: 4px; }
+.pop .pc button { padding: 1px 6px; font-size: 12px; }
 .gmap { padding: 0 8px; font-size: 13px; margin-left: 4px; }
 .count b { font-size: 22px; color: var(--good); }
 footer { text-align: center; margin-top: 24px; }
@@ -257,7 +265,7 @@ footer { text-align: center; margin-top: 24px; }
     <p class="msg" id="msg3"></p>
   </section>
 
-  <footer class="small">写真厳選ツール v1.4.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
+  <footer class="small">写真厳選ツール v1.4.1 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
 </main>
 
 <div id="viewer" hidden>
@@ -734,8 +742,8 @@ function photoHtml(i) {
   return `<figure class="ph" data-i="${i}" title="${esc(p.path)}">`
     + (p.thumb ? `<img src="${p.thumb}" alt="" loading="lazy" style="aspect-ratio: ${p.aspect}">` : '<div class="noimg">中を見られない<br>形式の写真</div>')
     + `<span class="mark"></span>${p.best ? '<span class="best">おすすめ</span>' : ''}`
-    + (p.thumb && p.dir != null ? `<span class="dirb" title="撮った${dirText(p)}"><i style="transform: rotate(${Math.round(p.dir)}deg)">↑</i></span>` : '')
     + `<figcaption><span>${esc(p.path.split('/').pop())}</span>`
+    + (p.dir != null ? `<em class="dirc" title="撮った${dirText(p)}"><i style="transform: rotate(${Math.round(p.dir)}deg)">↑</i></em>` : '')
     + (p.thumb ? '<button type="button" class="zoom" title="大きく見る">🔍</button>' : '') + '</figcaption></figure>';
 }
 function updateCounts() {
@@ -792,7 +800,34 @@ function markIcon(p, st) {
     fan = `<path d="M${c},${c} L${pt(p.dir - h)} A${R},${R} 0 0 1 ${pt(p.dir + h)} Z" fill="${col}" fill-opacity="${st === 'n' ? 0.18 : 0.3}" stroke="${col}" stroke-width="1.5"/>`;
   }
   return L.divIcon({ className: 'pmk', iconSize: [S, S], iconAnchor: [c, c],
-    html: `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">${fan}<circle cx="${c}" cy="${c}" r="${st === 'h' ? 7 : 5.5}" fill="${col}" stroke="#fff" stroke-width="2"/></svg>` });
+    html: `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">${fan}<circle cx="${c}" cy="${c}" r="${st === 'h' ? 7 : 5.5}" fill="${col}" stroke="#fff" stroke-width="2"/><circle class="hit" cx="${c}" cy="${c}" r="10" fill="transparent"/></svg>` });
+}
+let pop = null, popList = [];   // いま開いている吹き出しと、そこに出している写真
+// 点を押したとき：画面の上で重なっている点（12 ピクセル以内）の写真を全部出す
+function openSpot(i) {
+  const at = map.latLngToContainerPoint([photos[i].lat, photos[i].lon]);
+  popList = [...marks.keys()].filter(k => map.latLngToContainerPoint([photos[k].lat, photos[k].lon]).distanceTo(at) <= 12).sort((a, b) => a - b);
+  if (!popList.includes(i)) popList = [i];
+  // 吹き出しの大きさ：横に 4 枚まで並べ、地図より大きくならないようにする（高さが足りないときは中で上下に動かせる）
+  const size = map.getSize(), w = Math.min(Math.min(popList.length, 4) * 122 + 8, size.x - 70);
+  const np = L.popup(popList.length > 1 ? { minWidth: w, maxWidth: w, maxHeight: size.y - 70, autoPanPadding: [10, 10] }
+    : { maxWidth: 260, autoPanPadding: [20, 20] })
+    .setLatLng([photos[i].lat, photos[i].lon]).setContent(spotHtml());
+  pop = np;
+  np.openOn(map);
+  focusSet = new Set(popList.length > 1 ? popList : []);
+  refreshMarks();
+  if (popList.length === 1) showCard(i);
+}
+function spotHtml() {
+  if (popList.length === 1) return popupHtml(popList[0]);
+  return `<div class="pop multi"><div class="pt">この場所で撮った写真 ${popList.length} 枚</div><div class="pgrid">`
+    + popList.map(i => {
+      const p = photos[i];
+      return `<div class="pc ${p.keep ? 'keep' : ''}" data-i="${i}"><img src="${p.thumb}" alt="" style="aspect-ratio: ${p.aspect}" title="押すと ✓ がつく／はずれます">`
+        + `<div class="pn" title="${esc(p.path)}">${esc(p.path.split('/').pop())}</div>`
+        + `<div class="pb"><button type="button" class="pk ${p.keep ? 'on' : ''}">${p.keep ? '✓ のこす' : 'はずす'}</button><button type="button" class="pz" title="大きく見る">🔍</button></div></div>`;
+    }).join('') + '</div></div>';
 }
 function popupHtml(i) {
   const p = photos[i];
@@ -811,21 +846,27 @@ function initMap() {
   map.attributionControl.setPrefix(false);
   markLayer = L.layerGroup().addTo(map);
   map.on('click', () => { if (focusSet.size) { focusSet.clear(); refreshMarks(); } });
-  // 吹き出しの中のボタン
+  map.on('popupclose', e => {
+    if (e.popup !== pop) return;
+    pop = null;
+    if (popList.length > 1) { focusSet.clear(); refreshMarks(); }
+    popList = [];
+  });
+  // 吹き出しの中の写真とボタン（写真を押しても ✓ がつく／はずれる）
   $('map').addEventListener('click', e => {
-    const b = e.target.closest('.pop button');
-    if (!b) return;
-    const i = +b.closest('.pop').dataset.i;
+    const b = e.target.closest('.pop button, .pop img');
+    if (!b || !pop) return;
+    const i = +b.closest('[data-i]').dataset.i;
     if (b.classList.contains('pz')) { map.closePopup(); openViewer(i); return; }
     toggle(i);
-    marks.get(i).setPopupContent(popupHtml(i));
+    pop.setContent(spotHtml());
   });
 }
 // 前の写真の印を消して、地図をしまう
 function clearMap() {
-  marks.clear(); focusSet.clear(); hoverI = -1;
-  if (markLayer) markLayer.clearLayers();
   if (map) map.closePopup();
+  marks.clear(); focusSet.clear(); hoverI = -1; popList = [];
+  if (markLayer) markLayer.clearLayers();
   $('mapCol').hidden = true;
   $('cols').classList.remove('withmap');
 }
@@ -839,15 +880,14 @@ function buildMap() {
   for (const i of list) {
     const p = photos[i];
     const m = L.marker([p.lat, p.lon], { keyboard: false, icon: markIcon(p, 'k') }).addTo(markLayer);
-    m.bindPopup(popupHtml(i), { maxWidth: 260, autoPanPadding: [20, 20] });
-    m.on('click', () => { m.setPopupContent(popupHtml(i)); showCard(i); });
+    m.on('click', () => openSpot(i));
     m._st = '';
     marks.set(i, m);
   }
   const noDir = list.filter(i => photos[i].dir == null).length;
   $('mapNote').innerHTML = `写真位置図：位置の記録がある写真 ${list.length} / ${photos.length} 枚。`
     + '<i style="background:#008300"></i> のこす　<i style="background:#8a8a85"></i> はずす　<i style="background:#2563eb"></i> いま見ている写真。'
-    + '扇の向き＝撮った向き、扇の広さ＝写る範囲（ズーム）。点を押すと、その写真が出ます。'
+    + '扇の向き＝撮った向き、扇の広さ＝写る範囲（ズーム）。真ん中の点を押すと、その写真が出ます（同じ場所で撮った写真は、まとめて出ます）。'
     + (noDir ? `（${noDir} 枚は向きの記録がないので点だけ）` : '');
   render();   // 組の見出しに「📍 地図」を出すため
   setTimeout(() => {
