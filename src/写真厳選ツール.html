@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>写真厳選ツール</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
 :root {
@@ -46,7 +48,7 @@ body {
   font-family: "Yu Gothic UI", "Yu Gothic", "Meiryo", "Hiragino Sans", sans-serif;
   font-size: 15px; line-height: 1.6;
 }
-main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 40px; }
+main { max-width: 1400px; margin: 0 auto; padding: 20px 16px 40px; }
 h1 { font-size: 24px; margin: 0 0 8px; }
 .example {
   background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--accent);
@@ -131,6 +133,34 @@ input[type=number] {
   display: flex; align-items: center; justify-content: center; text-align: center; font-size: 12px;
 }
 .count { font-size: 17px; margin: 0 0 12px; }
+
+/* 写真位置図（広い画面では右に、せまい画面では上に出す） */
+.cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.mapcol { order: -1; }
+#map { height: 340px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.mapnote { margin: 6px 0 0; }
+.mapnote i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; }
+@media (min-width: 1000px) {
+  .cols.withmap { grid-template-columns: minmax(0, 1fr) minmax(360px, 40%); }
+  .mapcol { order: 0; position: sticky; top: 10px; align-self: start; }
+  #map { height: calc(100vh - 80px); }
+}
+.pmk svg { overflow: visible; pointer-events: none; }
+.pmk svg path, .pmk svg circle { pointer-events: visiblePainted; cursor: pointer; }
+.pop { text-align: center; font-family: inherit; }
+.pop img { display: block; height: 150px; max-width: 220px; object-fit: contain; margin: 0 auto 4px; border-radius: 4px; }
+.pop .pn { font-weight: bold; word-break: break-all; }
+.pop .pb { display: flex; gap: 6px; justify-content: center; margin-top: 6px; }
+.pop button { font-size: 13px; padding: 3px 10px; background: #fff; color: #111; border-color: #ccc; }
+.pop button.pk.on { background: #008300; border-color: #008300; color: #fff; font-weight: bold; }
+.ph.flash { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ph .dirb {
+  position: absolute; right: 8px; top: 8px; width: 24px; height: 24px; border-radius: 50%;
+  background: rgba(0, 0, 0, .6); color: #fff; display: flex; align-items: center; justify-content: center;
+  font-size: 14px; font-weight: bold; line-height: 1;
+}
+.ph .dirb i { font-style: normal; display: block; }
+.gmap { padding: 0 8px; font-size: 13px; margin-left: 4px; }
 .count b { font-size: 22px; color: var(--good); }
 footer { text-align: center; margin-top: 24px; }
 
@@ -189,7 +219,13 @@ footer { text-align: center; margin-top: 24px; }
       <button type="button" id="applyTarget">しぼる</button>
       <span class="small">似ている写真から順に組にまとめて、のこす写真をこの枚数にします</span>
     </div>
-    <div id="groups"></div>
+    <div class="cols" id="cols">
+      <div id="groups"></div>
+      <div class="mapcol" id="mapCol" hidden>
+        <div id="map"></div>
+        <p class="small mapnote" id="mapNote"></p>
+      </div>
+    </div>
   </section>
 
   <section class="step off" id="step3">
@@ -200,7 +236,7 @@ footer { text-align: center; margin-top: 24px; }
     <p class="msg" id="msg3"></p>
   </section>
 
-  <footer class="small">写真厳選ツール v1.3.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
+  <footer class="small">写真厳選ツール v1.4.0 ・ 写真はこのパソコンの中だけで調べます（どこにも送りません）</footer>
 </main>
 
 <div id="viewer" hidden>
@@ -227,7 +263,7 @@ const NEAR_M = 20, NEAR_MAX_M = 60, OTHER_DEG = 45, SAME_DEG = 20, SAME_BONUS = 
 // （同じ場所の似ている写真から先にまとめ、ちがう場所の写真は最後にまとめる）
 const ROUGH_DOWN = 0.2, OTHER_DOWN = 0.3;
 
-let photos = [];   // { file, path, date, lat, lon, err, dir, aspect, sharp, thumb, f, bad, keep, mine, g }
+let photos = [];   // { file, path, date, lat, lon, err, dir, mm, aspect, sharp, thumb, f, bad, keep, mine, g }
 let pairs = [];    // { i, j, s }：似ている度合いが LEVELS の最小より上の 2 枚
 let simAll = null; // すべての 2 枚の似ている度合い（のこす枚数を決めるときに使う。i < j の三角の表）
 let groups = [];   // 写真の番号の配列
@@ -314,6 +350,7 @@ async function start(items, folderName) {
   items = items.filter(it => IMG_EXT.test(it.path) && !it.path.split('/').some(s => s.startsWith('.')));
   for (const p of photos) if (p.thumb) URL.revokeObjectURL(p.thumb);
   photos = []; pairs = []; groups = [];
+  clearMap();
   $('groups').innerHTML = ''; $('msg3').textContent = '';
   $('step2').classList.add('off'); $('step3').classList.add('off');
   if (!items.length) { msg('msg1', '写真（JPEG・PNG など）が見つかりませんでした。', 'bad'); return; }
@@ -336,6 +373,7 @@ async function start(items, folderName) {
     for (const p of photos) { p.keep = true; p.mine = undefined; }
     target = 0;   // 読みこんだあとは「組の作り方」で組を作る
     regroup();
+    buildMap();
     const bad = photos.filter(p => p.bad).length, geo = photos.filter(p => !p.bad && p.lat != null).length;
     msg('msg1', `${folderName ? `「${folderName}」の ` : ''}写真 ${photos.length} 枚を読みこみました。`
       + (geo ? `${geo === photos.length - bad ? 'どれも' : `${geo} 枚は`}撮った場所・向きもくらべました。` : '')
@@ -662,11 +700,11 @@ function render() {
         const a = ds[0], b = ds[ds.length - 1], sameDay = a.toDateString() === b.toDateString();
         when = md(a) + (sameDay && hm(a) === hm(b) ? '' : '〜' + (sameDay ? hm(b) : md(b)));
       }
-      return `<div class="group" data-g="${gi}"><h3><b>${gi + 1} 組目</b>　${g.length} 枚 <span class="gk"></span>　<span class="small">${esc(when)}</span></h3>`
+      return `<div class="group" data-g="${gi}"><h3><b>${gi + 1} 組目</b>　${g.length} 枚 <span class="gk"></span>　<span class="small">${esc(when)}</span>${mapBtn(g)}</h3>`
         + `<div class="thumbs">${g.map(i => photoHtml(i)).join('')}</div></div>`;
     }).join('')
     // どの組にも入らなかった写真も全部ならべる（はじめは全部のこす）
-    + (others.length ? `<div class="group" data-g="o"><h3><b>そのほかの写真</b>　${others.length} 枚 <span class="gk"></span>　<span class="small">いらない写真は押して ✓ をはずしてください</span></h3>`
+    + (others.length ? `<div class="group" data-g="o"><h3><b>そのほかの写真</b>　${others.length} 枚 <span class="gk"></span>　<span class="small">いらない写真は押して ✓ をはずしてください</span>${mapBtn(others)}</h3>`
       + `<div class="thumbs">${others.map(i => photoHtml(i)).join('')}</div></div>` : '');
   updateCounts();
 }
@@ -675,6 +713,7 @@ function photoHtml(i) {
   return `<figure class="ph" data-i="${i}" title="${esc(p.path)}">`
     + (p.thumb ? `<img src="${p.thumb}" alt="" loading="lazy" style="aspect-ratio: ${p.aspect}">` : '<div class="noimg">中を見られない<br>形式の写真</div>')
     + `<span class="mark"></span>${p.best ? '<span class="best">おすすめ</span>' : ''}`
+    + (p.thumb && p.dir != null ? `<span class="dirb" title="撮った${dirText(p)}"><i style="transform: rotate(${Math.round(p.dir)}deg)">↑</i></span>` : '')
     + `<figcaption><span>${esc(p.path.split('/').pop())}</span>`
     + (p.thumb ? '<button type="button" class="zoom" title="大きく見る">🔍</button>' : '') + '</figcaption></figure>';
 }
@@ -691,6 +730,7 @@ function updateCounts() {
   const keep = photos.filter(p => p.keep).length;
   $('count').innerHTML = `のこす写真 <b>${keep}</b> 枚（はずす写真 ${photos.length - keep} 枚）`;
   $('save').disabled = !keep;
+  refreshMarks();
 }
 function toggle(i) {
   const p = photos[i];
@@ -699,12 +739,135 @@ function toggle(i) {
   updateCounts();
 }
 $('groups').onclick = e => {
+  const gm = e.target.closest('.gmap');
+  if (gm) { focusOn(gm.closest('.group').dataset.g === 'o' ? others : groups[+gm.closest('.group').dataset.g]); return; }
   const f = e.target.closest('.ph');
   if (!f) return;
   const i = +f.dataset.i;
   if (e.target.closest('.zoom')) openViewer(i);
   else toggle(i);
 };
+
+/* ===== 写真位置図 ===== */
+let map = null, markLayer = null, hoverI = -1, focusSet = new Set();
+const marks = new Map();   // 写真の番号 → 地図の印
+const DIR8 = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+const dirText = p => p.dir == null ? '' : `向き ${DIR8[Math.round((((p.dir % 360) + 360) % 360) / 45) % 8]}（${Math.round(p.dir)}°）`;
+const located = list => list.filter(i => photos[i].lat != null && !photos[i].bad);
+// 写る範囲の広さ（°）：35mm 判の焦点距離から。縦長の写真は 24mm、横長は 36mm の幅で計算。わからないときは 50°
+function fovOf(p) {
+  if (!p.mm) return 50;
+  const v = 2 * Math.atan((p.aspect < 1 ? 12 : 18) / p.mm) * 180 / Math.PI;
+  return Math.min(120, Math.max(8, v));
+}
+// 印：点（撮った場所）と扇（向きと写る範囲）。緑＝のこす、灰色＝はずす、青＝いま見ている写真
+function markIcon(p, st) {
+  const R = st === 'h' ? 46 : 36, S = R * 2, c = R;
+  const col = st === 'h' ? '#2563eb' : st === 'k' ? '#008300' : '#8a8a85';
+  let fan = '';
+  if (p.dir != null) {
+    const h = fovOf(p) / 2, rad = d => d * Math.PI / 180;
+    const pt = d => `${(c + R * Math.sin(rad(d))).toFixed(1)},${(c - R * Math.cos(rad(d))).toFixed(1)}`;
+    fan = `<path d="M${c},${c} L${pt(p.dir - h)} A${R},${R} 0 0 1 ${pt(p.dir + h)} Z" fill="${col}" fill-opacity="${st === 'n' ? 0.18 : 0.3}" stroke="${col}" stroke-width="1.5"/>`;
+  }
+  return L.divIcon({ className: 'pmk', iconSize: [S, S], iconAnchor: [c, c],
+    html: `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}" viewBox="0 0 ${S} ${S}">${fan}<circle cx="${c}" cy="${c}" r="${st === 'h' ? 7 : 5.5}" fill="${col}" stroke="#fff" stroke-width="2"/></svg>` });
+}
+function popupHtml(i) {
+  const p = photos[i];
+  return `<div class="pop" data-i="${i}"><img src="${p.thumb}" alt="" style="aspect-ratio: ${p.aspect}"><div class="pn">${esc(p.path.split('/').pop())}</div>`
+    + `<div>${p.date ? md(p.date) : ''}　${dirText(p)}</div>`
+    + `<div class="pb"><button type="button" class="pk ${p.keep ? 'on' : ''}">${p.keep ? '✓ のこす' : 'はずす'}</button><button type="button" class="pz" title="大きく見る">🔍</button></div></div>`;
+}
+function initMap() {
+  if (map) return;
+  map = L.map('map');
+  const gsi = (name, ext) => L.tileLayer(`https://cyberjapandata.gsi.go.jp/xyz/${name}/{z}/{x}/{y}.${ext}`, { maxNativeZoom: 18, maxZoom: 20,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>' });
+  const base = { '淡色地図': gsi('pale', 'png'), '標準地図': gsi('std', 'png'), '写真': gsi('seamlessphoto', 'jpg') };
+  base['淡色地図'].addTo(map);
+  L.control.layers(base, null, { collapsed: false }).addTo(map);
+  map.attributionControl.setPrefix(false);
+  markLayer = L.layerGroup().addTo(map);
+  map.on('click', () => { if (focusSet.size) { focusSet.clear(); refreshMarks(); } });
+  // 吹き出しの中のボタン
+  $('map').addEventListener('click', e => {
+    const b = e.target.closest('.pop button');
+    if (!b) return;
+    const i = +b.closest('.pop').dataset.i;
+    if (b.classList.contains('pz')) { map.closePopup(); openViewer(i); return; }
+    toggle(i);
+    marks.get(i).setPopupContent(popupHtml(i));
+  });
+}
+// 前の写真の印を消して、地図をしまう
+function clearMap() {
+  marks.clear(); focusSet.clear(); hoverI = -1;
+  if (markLayer) markLayer.clearLayers();
+  if (map) map.closePopup();
+  $('mapCol').hidden = true;
+  $('cols').classList.remove('withmap');
+}
+function buildMap() {
+  const list = located(photos.map((_, i) => i));
+  clearMap();
+  if (!list.length || typeof L === 'undefined') { render(); return; }
+  $('mapCol').hidden = false;
+  $('cols').classList.add('withmap');
+  initMap();
+  for (const i of list) {
+    const p = photos[i];
+    const m = L.marker([p.lat, p.lon], { keyboard: false, icon: markIcon(p, 'k') }).addTo(markLayer);
+    m.bindPopup(popupHtml(i), { maxWidth: 260, autoPanPadding: [20, 20] });
+    m.on('click', () => { m.setPopupContent(popupHtml(i)); showCard(i); });
+    m._st = '';
+    marks.set(i, m);
+  }
+  const noDir = list.filter(i => photos[i].dir == null).length;
+  $('mapNote').innerHTML = `写真位置図：位置の記録がある写真 ${list.length} / ${photos.length} 枚。`
+    + '<i style="background:#008300"></i> のこす　<i style="background:#8a8a85"></i> はずす　<i style="background:#2563eb"></i> いま見ている写真。'
+    + '扇の向き＝撮った向き、扇の広さ＝写る範囲（ズーム）。点を押すと、その写真が出ます。'
+    + (noDir ? `（${noDir} 枚は向きの記録がないので点だけ）` : '');
+  render();   // 組の見出しに「📍 地図」を出すため
+  setTimeout(() => {
+    map.invalidateSize();
+    map.fitBounds(L.latLngBounds(list.map(i => [photos[i].lat, photos[i].lon])), { padding: [30, 30], maxZoom: 18 });
+  });
+}
+function refreshMarks() {
+  for (const [i, m] of marks) {
+    const st = focusSet.has(i) || i === hoverI ? 'h' : photos[i].keep ? 'k' : 'n';
+    if (m._st === st) continue;
+    m._st = st;
+    m.setIcon(markIcon(photos[i], st));
+    m.setZIndexOffset(st === 'h' ? 2000 : st === 'k' ? 1000 : 0);
+  }
+}
+const mapBtn = list => marks.size && located(list).length ? '<button type="button" class="gmap" title="この組の写真を地図で見る">📍 地図</button>' : '';
+const wide = () => window.matchMedia('(min-width: 1000px)').matches;
+// 組の写真に地図を合わせる
+function focusOn(list) {
+  const l = located(list);
+  if (!l.length) return;
+  focusSet = new Set(l);
+  refreshMarks();
+  if (!wide()) $('mapCol').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  map.fitBounds(L.latLngBounds(l.map(i => [photos[i].lat, photos[i].lon])), { padding: [40, 40], maxZoom: 19 });
+}
+// 地図の点を押したら、一覧のその写真のところへ動かして光らせる（広い画面のときだけ）
+function showCard(i) {
+  const el = document.querySelector(`.ph[data-i="${i}"]`);
+  if (!el || !wide()) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.add('flash');
+  setTimeout(() => el.classList.remove('flash'), 1600);
+}
+// 一覧の写真にマウスをのせると、地図のその点を青くする
+$('groups').addEventListener('mouseover', e => {
+  const f = e.target.closest('.ph'), i = f ? +f.dataset.i : -1;
+  if (i !== hoverI) { hoverI = i; refreshMarks(); }
+});
+$('groups').addEventListener('mouseleave', () => { if (hoverI >= 0) { hoverI = -1; refreshMarks(); } });
 
 /* ===== 大きく見る ===== */
 let vNow = -1, vUrl = null;
@@ -723,7 +886,7 @@ function showViewer() {
   const want = vNow, big = new Image();
   big.onload = () => { if (vNow === want) $('vImg').src = big.src; };
   big.src = vUrl;
-  $('vTitle').textContent = `${p.g >= 0 ? `${p.g + 1} 組目` : 'そのほかの写真'}　${g.indexOf(vNow) + 1} / ${g.length} 枚目　${p.path}${p.date ? '　' + md(p.date) : ''}${p.best ? '　（おすすめ）' : ''}`;
+  $('vTitle').textContent = `${p.g >= 0 ? `${p.g + 1} 組目` : 'そのほかの写真'}　${g.indexOf(vNow) + 1} / ${g.length} 枚目　${p.path}${p.date ? '　' + md(p.date) : ''}${p.dir != null ? '　' + dirText(p) : ''}${p.best ? '　（おすすめ）' : ''}`;
   $('vKeep').textContent = p.keep ? '✓ のこす（押すと はずす）' : 'はずす（押すと のこす）';
   $('vKeep').classList.toggle('off', !p.keep);
   $('vStrip').innerHTML = g.map(i => `<img src="${photos[i].thumb}" data-i="${i}" class="${photos[i].keep ? 'keep' : ''} ${i === vNow ? 'now' : ''}" alt="">`).join('');
@@ -863,9 +1026,10 @@ function parseTiff(v, t) {
   const rat = (e, i = 0) => { const off = u32(e + 8) + i * 8, d = u32(off + 4); return d ? u32(off) / d : NaN; };
   const out = {};
   const ifd0 = tags(u32(4));
-  let e = null;
-  try { if (ifd0[0x8769]) e = tags(u32(ifd0[0x8769] + 8))[0x9003]; } catch (err) { /* 日時なし */ }
-  e = e || ifd0[0x0132];
+  let ex = {};
+  try { if (ifd0[0x8769]) ex = tags(u32(ifd0[0x8769] + 8)); } catch (err) { /* 日時なし */ }
+  const e = ex[0x9003] || ifd0[0x0132];
+  try { if (ex[0xA405] && u16(ex[0xA405] + 8)) out.mm = u16(ex[0xA405] + 8); } catch (err) { /* ズームなし */ } // 35mm 判に直した焦点距離
   const m = e && ascii(e).match(/^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/);
   out.date = m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
   try {
